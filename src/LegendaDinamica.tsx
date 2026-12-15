@@ -1,7 +1,9 @@
 import React from "react";
 import { loadFont } from "@remotion/google-fonts/Montserrat";
 import {
+  Easing,
   interpolate,
+  interpolateColors,
   spring,
   useCurrentFrame,
   useVideoConfig,
@@ -9,16 +11,43 @@ import {
 import { PalavraAlinhada, SegmentoLegenda } from "./types";
 
 const { fontFamily } = loadFont("normal", {
-  weights: ["700", "800", "900"],
+  weights: ["800", "900"],
   subsets: ["latin", "latin-ext"],
 });
 
 const COR_DESTAQUE = "#FFD23F";
 const COR_TEXTO = "#FFFFFF";
 const SAIDA_SEGUNDOS = 0.18;
+/** Intervalo máximo entre legendas para considerá-las coladas (sem piscar). */
+const COLADO_SEGUNDOS = 0.08;
+/** Duração da troca cruzada entre blocos colados. */
+const TROCA_SEGUNDOS = 0.14;
+
+const SOMBRA_BASE = "0 4px 12px rgba(0, 0, 0, 0.95), 0 8px 24px rgba(0, 0, 0, 0.75)";
+const SOMBRA_ATIVA = `0 0 22px rgba(255, 196, 40, 0.5), ${SOMBRA_BASE}`;
+
+const TERMOS_FORTES = new Set([
+  "deus", "senhor", "jesus", "cristo", "espírito", "orar", "oração", "fé",
+  "graça", "amor", "vida", "céu", "cruz", "dinheiro", "parafuso", "cuidado",
+  "pecado", "perdão", "glória", "bíblia", "palavra", "verdade",
+]);
+
+const limpar = (p: string) => p.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
+
+const ehImpacto = (p: string) => {
+  const base = limpar(p);
+  return base.length > 5 || TERMOS_FORTES.has(base);
+};
+
+const clamp = {
+  extrapolateLeft: "clamp",
+  extrapolateRight: "clamp",
+} as const;
 
 type Props = {
   segments: SegmentoLegenda[];
+  /** Faixa de tempo [início, fim] (s) em que a legenda fica oculta (ex.: tela azul). */
+  ocultarEntre?: [number, number];
 };
 
 const Palavra: React.FC<{
@@ -38,23 +67,27 @@ const Palavra: React.FC<{
       ? spring({
           frame: desdeInicio,
           fps,
-          config: { damping: 14, stiffness: 220, mass: 0.6 },
+          config: { damping: 12, stiffness: 280, mass: 0.5 },
         })
       : 0;
-  const escala = ativa ? interpolate(pop, [0, 1], [1, 1.06]) : 1;
+  // Cor entra no amarelo em ~2 quadros e volta ao branco suavemente ao terminar
+  const destaque = ativa
+    ? Math.min(1, pop * 1.6)
+    : interpolate(tempoAtual, [fim, fim + 0.1], [1, 0], clamp) * (falada ? 1 : 0);
+  const escala = 1 + 0.1 * (ativa ? pop : destaque);
+  const elevacao = -4 * (ativa ? pop : destaque);
 
   return (
     <span
       style={{
         display: "inline-block",
-        margin: "0 0.06em",
-        transformOrigin: "50% 60%",
-        transform: `scale(${escala})`,
-        color: ativa ? COR_DESTAQUE : COR_TEXTO,
-        opacity: ativa || falada ? 1 : 0.72,
-        textShadow: ativa
-          ? "0 0 18px rgba(255, 210, 63, 0.45), 0 3px 8px rgba(0,0,0,0.6)"
-          : "0 3px 8px rgba(0,0,0,0.6)",
+        margin: "0 0.05em",
+        transformOrigin: "50% 70%",
+        transform: `translateY(${elevacao}px) scale(${escala})`,
+        color: interpolateColors(destaque, [0, 1], [COR_TEXTO, COR_DESTAQUE]),
+        opacity: ativa || falada ? 1 : 0.85,
+        fontWeight: ativa || (falada && ehImpacto(palavra.word)) ? 900 : 800,
+        textShadow: destaque > 0.5 ? SOMBRA_ATIVA : SOMBRA_BASE,
       }}
     >
       {palavra.word}
@@ -62,83 +95,143 @@ const Palavra: React.FC<{
   );
 };
 
-export const LegendaDinamica: React.FC<Props> = ({ segments }) => {
+const palavrasDe = (s: SegmentoLegenda): PalavraAlinhada[] =>
+  s.words && s.words.length > 0
+    ? s.words
+    : s.text
+        .trim()
+        .split(/\s+/)
+        .map((word) => ({ word, start: s.start, end: s.end }));
+
+const Bloco: React.FC<{
+  segmento: SegmentoLegenda;
+  tempoAtual: number;
+  fps: number;
+  opacidade: number;
+  deslocamentoY: number;
+  escala: number;
+}> = ({ segmento, tempoAtual, fps, opacidade, deslocamentoY, escala }) => (
+  <div
+    style={{
+      position: "absolute",
+      bottom: 300,
+      left: 80,
+      right: 80,
+      display: "flex",
+      justifyContent: "center",
+      pointerEvents: "none",
+    }}
+  >
+    <div
+      style={{
+        opacity: opacidade,
+        transform: `translateY(${deslocamentoY}px) scale(${escala})`,
+        maxWidth: 900,
+        textAlign: "center",
+        fontFamily,
+        fontWeight: 800,
+        fontSize: 62,
+        lineHeight: 1.12,
+        letterSpacing: -0.5,
+        textTransform: "uppercase",
+        WebkitTextStroke: "2px rgba(0, 0, 0, 0.85)",
+        paintOrder: "stroke fill",
+      }}
+    >
+      {palavrasDe(segmento).map((p, i) => (
+        <React.Fragment key={i}>
+          {i > 0 && " "}
+          <Palavra palavra={p} tempoAtual={tempoAtual} fps={fps} />
+        </React.Fragment>
+      ))}
+    </div>
+  </div>
+);
+
+/** Segmento a exibir: o atual ou, num intervalo curto entre legendas coladas, o anterior. */
+const encontrarIndice = (segments: SegmentoLegenda[], t: number) => {
+  for (let i = 0; i < segments.length; i++) {
+    const seg = segments[i];
+    if (t >= seg.start && t < seg.end) {
+      return i;
+    }
+    const proximo = segments[i + 1];
+    if (
+      proximo &&
+      t >= seg.end &&
+      t < proximo.start &&
+      proximo.start - seg.end <= COLADO_SEGUNDOS
+    ) {
+      return i;
+    }
+  }
+  return -1;
+};
+
+export const LegendaDinamica: React.FC<Props> = ({ segments, ocultarEntre }) => {
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
   const tempoAtual = frame / fps;
 
-  const indice = segments.findIndex(
-    (seg) => tempoAtual >= seg.start && tempoAtual < seg.end
-  );
+  if (ocultarEntre && tempoAtual >= ocultarEntre[0] && tempoAtual < ocultarEntre[1]) {
+    return null;
+  }
+
+  const indice = encontrarIndice(segments, tempoAtual);
   if (indice === -1) {
     return null;
   }
   const segmento = segments[indice];
+  const anterior = segments[indice - 1];
   const proximo = segments[indice + 1];
 
-  // Entrada: sobe e aparece suavemente
+  // Entrada: sobe ~18px e cresce de 0.95 para 1 com mola rápida
   const entrada = spring({
     frame: (tempoAtual - segmento.start) * fps,
     fps,
-    config: { damping: 18, stiffness: 160, mass: 0.7 },
+    config: { damping: 16, stiffness: 240, mass: 0.55 },
   });
 
-  // Saída: só esmaece se houver pausa antes da próxima legenda
-  const temPausaDepois = !proximo || proximo.start - segmento.end > 0.05;
+  // Saída: só esmaece (descendo levemente) se houver pausa real antes da próxima
+  const temPausaDepois =
+    !proximo || proximo.start - segmento.end > COLADO_SEGUNDOS;
   const saida = temPausaDepois
-    ? interpolate(
-        tempoAtual,
-        [segmento.end - SAIDA_SEGUNDOS, segmento.end],
-        [1, 0],
-        { extrapolateLeft: "clamp", extrapolateRight: "clamp" }
-      )
+    ? interpolate(tempoAtual, [segmento.end - SAIDA_SEGUNDOS, segmento.end], [0, 1], {
+        ...clamp,
+        easing: Easing.in(Easing.quad),
+      })
+    : 0;
+
+  // Troca cruzada: o bloco anterior colado sobe e some enquanto o novo entra
+  const anteriorColado =
+    anterior && segmento.start - anterior.end <= COLADO_SEGUNDOS;
+  const troca = anteriorColado
+    ? interpolate(tempoAtual, [segmento.start, segmento.start + TROCA_SEGUNDOS], [0, 1], {
+        ...clamp,
+        easing: Easing.out(Easing.quad),
+      })
     : 1;
 
-  const palavras: PalavraAlinhada[] =
-    segmento.words && segmento.words.length > 0
-      ? segmento.words
-      : segmento.text
-          .trim()
-          .split(/\s+/)
-          .map((word) => ({ word, start: segmento.start, end: segmento.end }));
-
   return (
-    <div
-      style={{
-        position: "absolute",
-        bottom: 300,
-        left: 70,
-        right: 70,
-        display: "flex",
-        justifyContent: "center",
-        pointerEvents: "none",
-      }}
-    >
-      <div
-        style={{
-          opacity: entrada * saida,
-          transform: `translateY(${interpolate(entrada, [0, 1], [26, 0])}px) scale(${interpolate(entrada, [0, 1], [0.94, 1])})`,
-          backgroundColor: "rgba(8, 10, 16, 0.62)",
-          padding: "14px 22px",
-          borderRadius: 16,
-          maxWidth: 900,
-          textAlign: "center",
-          fontFamily,
-          fontWeight: 800,
-          fontSize: 58,
-          lineHeight: 1.18,
-          letterSpacing: -0.5,
-          textTransform: "uppercase",
-          boxShadow: "0 10px 30px rgba(0, 0, 0, 0.35)",
-        }}
-      >
-        {palavras.map((p, i) => (
-          <React.Fragment key={i}>
-            {i > 0 && " "}
-            <Palavra palavra={p} tempoAtual={tempoAtual} fps={fps} />
-          </React.Fragment>
-        ))}
-      </div>
-    </div>
+    <>
+      {anteriorColado && troca < 1 && (
+        <Bloco
+          segmento={anterior}
+          tempoAtual={tempoAtual}
+          fps={fps}
+          opacidade={1 - troca}
+          deslocamentoY={-26 * troca}
+          escala={1 - 0.03 * troca}
+        />
+      )}
+      <Bloco
+        segmento={segmento}
+        tempoAtual={tempoAtual}
+        fps={fps}
+        opacidade={entrada * (1 - saida)}
+        deslocamentoY={interpolate(entrada, [0, 1], [18, 0]) + 8 * saida}
+        escala={interpolate(entrada, [0, 1], [0.95, 1])}
+      />
+    </>
   );
 };
