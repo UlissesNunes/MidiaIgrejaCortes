@@ -22,7 +22,7 @@ export const CorteFinal: React.FC<DadosCorte> = ({
   sourceFile,
   audioFile,
   musicaFile,
-  musicaVolume = 0.3,
+  musicaVolume = 0.4,
   logoFile,
   versiculoReferencia,
   versiculoTexto,
