@@ -1,5 +1,5 @@
 import React from "react";
-import { Composition } from "remotion";
+import { CalculateMetadataFunction, Composition } from "remotion";
 import { CorteFinal } from "./CorteFinal";
 import { DadosCorte } from "./types";
 
@@ -15,17 +15,29 @@ const dadosExemplo: DadosCorte = {
   ],
 };
 
+const FPS = 30;
+const DURACAO_PADRAO_SEGUNDOS = 105;
+
+const calcularMetadata: CalculateMetadataFunction<DadosCorte> = ({ props }) => {
+  const duracao =
+    props.duracaoSegundos && props.duracaoSegundos > 0
+      ? props.duracaoSegundos
+      : DURACAO_PADRAO_SEGUNDOS;
+  return { durationInFrames: Math.ceil(duracao * FPS) };
+};
+
 export const RemotionRoot: React.FC = () => {
   return (
     <>
       <Composition
         id="CorteFinal"
         component={CorteFinal}
-        durationInFrames={30 * 105}
-        fps={30}
+        durationInFrames={FPS * DURACAO_PADRAO_SEGUNDOS}
+        fps={FPS}
         width={1080}
         height={1920}
         defaultProps={dadosExemplo}
+        calculateMetadata={calcularMetadata}
       />
     </>
   );

@@ -17,6 +17,10 @@ export type DadosCorte = {
   audioFile?: string;
   musicaFile?: string;
   musicaVolume?: number;
+  /** Logo em public/assets/ exibida num canto durante a pregação. */
+  logoFile?: string;
+  /** Duração do corte em segundos; define durationInFrames via calculateMetadata. */
+  duracaoSegundos?: number;
   versiculoReferencia?: string;
   versiculoTexto?: string;
   segments: SegmentoLegenda[];
