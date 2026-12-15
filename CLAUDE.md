@@ -8,3 +8,4 @@ Pipeline local em CPU para converter cortes de pregação (1m30 a 2m) em vídeos
 - Normalizar áudio para `-14 LUFS` antes da transcrição/alinhamento.
 - Mostrar o plano e os comandos previstos antes de rodar renders pesados ou alterar arquivos críticos.
 - Manter arquivos temporários em `public/temp/`, entradas em `entrada/` e entregas finais em `saida/`.
+- Se houver trilha sonora em `public/assets/`, passar `musicaFile` (ex.: `"fundo-piano.mp3"`) e `musicaVolume` (padrão `0.08`) nas props da composição `CorteFinal`; caso contrário, renderizar sem música.

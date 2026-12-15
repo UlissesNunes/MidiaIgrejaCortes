@@ -15,6 +15,8 @@ export type SegmentoLegenda = {
 export type DadosCorte = {
   sourceFile?: string;
   audioFile?: string;
+  musicaFile?: string;
+  musicaVolume?: number;
   versiculoReferencia?: string;
   versiculoTexto?: string;
   segments: SegmentoLegenda[];
